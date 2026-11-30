@@ -183,9 +183,11 @@ class NavidromePlaylistExportWorker @AssistedInject constructor(
                     .filter { it.isDownloaded && !it.filePath.isNullOrBlank() }
                     .map { track ->
                         val filePath = requireNotNull(track.filePath)
-                        PlaylistEntry(
-                            track,
-                            scheduler.navidromeLibraryEntry(
+                        NavidromePlaylistManifest.Entry(
+                            artist = track.artist,
+                            title = track.title,
+                            durationMs = track.durationMs,
+                            navidromePath = scheduler.navidromeLibraryEntry(
                                 track.artist,
                                 track.album.takeIf(String::isNotBlank),
                                 track.title,
@@ -193,7 +195,11 @@ class NavidromePlaylistExportWorker @AssistedInject constructor(
                             ),
                         )
                     }
-                when (ingestClient.uploadPlaylist(playlistFileName(source, playlist.id, playlist.name), buildM3u(entries))) {
+                val manifest = NavidromePlaylistManifest.render(
+                    NavidromePlaylistManifest.displayName(source, playlist.name),
+                    entries,
+                )
+                when (ingestClient.uploadPlaylist(playlistFileName(source, playlist.id, playlist.name), manifest)) {
                     NavidromeUploadOutcome.Success -> stats.playlistsUploaded++
                     NavidromeUploadOutcome.SkippedNoSource,
                     NavidromeUploadOutcome.PermanentFailure -> stats.playlistFailures++
@@ -207,15 +213,6 @@ class NavidromePlaylistExportWorker @AssistedInject constructor(
         return retryableFailure
     }
 
-    private fun buildM3u(entries: List<PlaylistEntry>): ByteArray = buildString {
-        appendLine("#EXTM3U")
-        entries.forEach { entry ->
-            val durationSeconds = (entry.track.durationMs / 1000).coerceAtLeast(0)
-            appendLine("#EXTINF:$durationSeconds,${m3uText(entry.track.artist)} - ${m3uText(entry.track.title)}")
-            appendLine(entry.navidromePath)
-        }
-    }.toByteArray(Charsets.UTF_8)
-
     private fun playlistFileName(source: MusicSource, playlistId: Long, name: String): String {
         val readable = name.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9\\s-]"), "")
@@ -225,11 +222,6 @@ class NavidromePlaylistExportWorker @AssistedInject constructor(
             .ifBlank { "playlist" }
         return "${source.name.lowercase(Locale.US)}-$playlistId-$readable.m3u8"
     }
-
-    private fun m3uText(value: String): String =
-        value.replace('\n', ' ').replace('\r', ' ').trim()
-
-    private data class PlaylistEntry(val track: TrackEntity, val navidromePath: String)
 
     private data class ExportStats(
         var tracksUploaded: Int = 0,
