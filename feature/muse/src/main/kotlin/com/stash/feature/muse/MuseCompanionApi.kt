@@ -219,6 +219,37 @@ internal class MuseCompanionApi @Inject constructor(
         return executeJson(request)
     }
 
+    /** One-way taste sync: replaces what Muse holds for this device's Discord user. */
+    suspend fun putTasteSnapshot(
+        endpoint: String,
+        credential: MusePairedCredential,
+        rawBody: ByteArray,
+    ): MuseTasteSnapshotResult {
+        val request = signedJsonRequest(
+            url = MuseEndpoint.route(endpoint, "taste", "snapshot").toString(),
+            body = rawBody,
+            proofToken = credential.accessToken,
+            bearerToken = credential.accessToken,
+            method = "PUT",
+        )
+        return executeJson(request)
+    }
+
+    suspend fun deleteTasteSnapshot(
+        endpoint: String,
+        credential: MusePairedCredential,
+    ): MuseTasteSnapshotResult {
+        val body = "{}".encodeToByteArray()
+        val request = signedJsonRequest(
+            url = MuseEndpoint.route(endpoint, "taste", "snapshot").toString(),
+            body = body,
+            proofToken = credential.accessToken,
+            bearerToken = credential.accessToken,
+            method = "DELETE",
+        )
+        return executeJson(request)
+    }
+
     /** One foreground-only stream. Callers reconcile over REST before every reconnect. */
     fun playerEvents(endpoint: String, credential: MusePairedCredential): Flow<MusePlayerResponse> = flow {
         val builder = Request.Builder()

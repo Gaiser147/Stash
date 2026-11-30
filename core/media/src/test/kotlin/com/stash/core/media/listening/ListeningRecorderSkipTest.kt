@@ -140,6 +140,39 @@ class ListeningRecorderSkipTest {
     }
 
     @Test
+    fun `a skip records where the song actually was, not where it started`() = runTest {
+        val playerRepo = FakePlayerRepository(
+            PlayerState(currentTrack = trackA, positionMs = 0),
+        )
+        val skipDao = mockk<TrackSkipEventDao>(relaxed = true)
+        val skipCapture = slot<TrackSkipEventEntity>()
+        coEvery { skipDao.insert(capture(skipCapture)) } returns 1L
+
+        val recorder = ListeningRecorder(
+            playerRepository = playerRepo,
+            listeningEventDao = mockk(relaxed = true),
+            trackSkipEventDao = skipDao,
+            scrobbler = mockk(relaxed = true),
+            scope = backgroundScope,
+        )
+        recorder.start()
+        runCurrent()
+        // The position collector ignores the first tick of a new track.
+        playerRepo.setPosition(1_000)
+        runCurrent()
+        playerRepo.setPosition(42_000)
+        runCurrent()
+        advanceTimeBy(42_000)
+
+        playerRepo.setState(PlayerState(currentTrack = trackB, positionMs = 0))
+        runCurrent()
+        advanceUntilIdle()
+
+        // 42 s is not an early skip (< 30 s); the old code recorded ~0 here.
+        assertEquals(42_000L, skipCapture.captured.positionMs)
+    }
+
+    @Test
     fun `track id transition after threshold fire records listen but no skip`() = runTest {
         val playerRepo = FakePlayerRepository(
             PlayerState(currentTrack = trackA, positionMs = 0),

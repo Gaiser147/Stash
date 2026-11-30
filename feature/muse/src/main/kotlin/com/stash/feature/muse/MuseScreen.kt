@@ -44,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -320,6 +321,7 @@ private fun MuseScreenContent(
                         MuseSection.DEVICES -> item {
                             DeviceCard(
                                 state = state,
+                                onTasteSharing = viewModel::setTasteSharing,
                                 onDisconnect = { showDisconnectConfirmation = true },
                                 onCreateImportIdentity = { showImportIdentityConfirmation = true },
                                 onSelectImportDocument = onSelectSpotifyDocument,
@@ -761,6 +763,7 @@ private fun QueueRow(
 @Composable
 private fun DeviceCard(
     state: MuseUiState,
+    onTasteSharing: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     onCreateImportIdentity: () -> Unit,
     onSelectImportDocument: () -> Unit,
@@ -790,6 +793,8 @@ private fun DeviceCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            HorizontalDivider()
+            TasteSharingSection(state, device, onTasteSharing)
             HorizontalDivider()
             Text("Private Playlistmanifeste", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -955,4 +960,44 @@ private fun String.roleLabel(): String = when (this) {
     "admin_download_node" -> "Admin-Download-Node"
     "trust_pool" -> "Vertrauenspool"
     else -> this
+}
+
+@Composable
+private fun TasteSharingSection(
+    state: MuseUiState,
+    device: MuseDeviceUi,
+    onTasteSharing: (Boolean) -> Unit,
+) {
+    val share = state.tasteShare
+    val scopeGranted = MUSE_TASTE_SCOPE in device.scopes
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Geschmack mit Discord teilen", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Muse-Autoplay und „Für dich“ wählen dann Songs so aus, wie Stash es hier tun würde. " +
+                    "Übertragen werden nur zusammengefasste Werte (Lieblingssongs, Tags, Übergänge), " +
+                    "kein Hörverlauf. Ausschalten löscht die Daten bei Muse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = share.enabled,
+            onCheckedChange = onTasteSharing,
+            enabled = scopeGranted,
+        )
+    }
+    when {
+        !scopeGranted -> Text(
+            "Dieses Gerät wurde vor der Geschmacks-Freigabe gekoppelt. Bitte in Discord unter " +
+                "/music → Einstellungen → Geräte neu koppeln.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+        share.lastResult != null -> Text(
+            "Letzte Übertragung: ${share.lastResult}" +
+                (share.lastResultAt?.let { " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
 }

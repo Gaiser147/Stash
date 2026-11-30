@@ -84,6 +84,16 @@ class ListeningRecorder @VisibleForTesting internal constructor(
 
     private var pending: PendingFire? = null
 
+    /**
+     * Last playback position seen for the current track, from the position
+     * collector. When the track changes, the player state already describes
+     * the NEXT song, so a skip has to be recorded with this value — the
+     * position captured when the song started is ~0 and made every skip look
+     * like an early skip.
+     */
+    @Volatile
+    private var lastObserved: Pair<Long, Long>? = null
+
     /** Must be called exactly once from Application.onCreate. */
     fun start() {
         // ── Collector 1: track-change transitions ─────────────────────
@@ -105,7 +115,10 @@ class ListeningRecorder @VisibleForTesting internal constructor(
                         previousPending.job.cancel()
                         if (!previousPending.firedFlag.get()) {
                             val skipAt = System.currentTimeMillis()
-                            val position = previousPending.positionAtScheduleMs
+                            val position = lastObserved
+                                ?.takeIf { it.first == previousPending.trackId }
+                                ?.second
+                                ?: previousPending.positionAtScheduleMs
                             // Inline (rather than `scope.launch { ... }`) so
                             // the suspend insert completes within the collect
                             // tick — keeps the skip ordered with respect to
@@ -170,6 +183,7 @@ class ListeningRecorder @VisibleForTesting internal constructor(
                     }
 
                     lastPositionMs = positionMs
+                    lastObserved = track.id to positionMs
                 }
         }
     }

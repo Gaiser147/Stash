@@ -471,3 +471,14 @@ internal data class MuseSpotifyImportDisconnectResult(
     val contract: String,
     val deleted: Boolean,
 )
+
+/** Muse's answer to a taste-snapshot upload or delete. */
+@Serializable
+internal data class MuseTasteSnapshotResult(
+    val contract: String,
+    val status: String,
+    val trackCount: Int = 0,
+    val matchedCount: Int = 0,
+)
+
+internal const val MUSE_TASTE_SCOPE = "taste:sync"

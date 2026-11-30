@@ -17,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.stash.core.common.TasteSyncTrigger
 import javax.inject.Inject
 import kotlin.math.min
 
@@ -69,12 +70,15 @@ internal data class MuseUiState(
     val spotifyImportProfile: MuseSpotifyImportProfile? = null,
     val importPreview: MuseImportPreviewUi? = null,
     val importBusy: Boolean = false,
+    val tasteShare: MuseTasteShareState = MuseTasteShareState(),
 )
 
 @HiltViewModel
 internal class MuseViewModel @Inject constructor(
     private val repository: MuseCompanionRepository,
     private val documentReader: MuseDocumentReader,
+    private val tastePreferences: MuseTastePreferences,
+    private val tasteSyncTrigger: TasteSyncTrigger,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(MuseUiState())
     val state: StateFlow<MuseUiState> = mutableState.asStateFlow()
@@ -86,6 +90,11 @@ internal class MuseViewModel @Inject constructor(
     private var visible = false
 
     init {
+        viewModelScope.launch {
+            tastePreferences.state.collectLatest { share ->
+                mutableState.update { it.copy(tasteShare = share) }
+            }
+        }
         viewModelScope.launch {
             repository.storedState.collectLatest { stored ->
                 mutableState.update { previous -> previous.fromStored(stored) }
@@ -191,6 +200,29 @@ internal class MuseViewModel @Inject constructor(
     fun removeQueueEntry(entryId: String) = perform(MuseRemoteAction.remove(listOf(entryId)))
     fun moveQueueEntry(entryId: String, oneBasedPosition: Int) =
         perform(MuseRemoteAction.move(entryId, oneBasedPosition.coerceIn(1, 10_000)))
+
+    /**
+     * "Geschmack mit Discord teilen". Turning it on sends a snapshot right
+     * away; turning it off also deletes what Muse holds for this user.
+     */
+    fun setTasteSharing(enabled: Boolean) {
+        tastePreferences.setEnabled(enabled)
+        if (enabled) {
+            tasteSyncTrigger.syncNow()
+            mutableState.update { it.copy(message = "Dein Geschmack wird jetzt an Muse übertragen.") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.deleteTasteSnapshot() }
+                .onSuccess {
+                    tastePreferences.recordResult("Bei Muse gelöscht")
+                    mutableState.update { it.copy(message = "Muse hat deinen Geschmack gelöscht.") }
+                }
+                .onFailure { error ->
+                    mutableState.update { it.copy(error = "Löschen bei Muse fehlgeschlagen: ${error.message}") }
+                }
+        }
+    }
 
     fun clearNotice() {
         mutableState.update { it.copy(message = null, error = null) }

@@ -260,6 +260,20 @@ internal class MuseCompanionRepository @Inject constructor(
         }
     }
 
+    /** The pairing grants `taste:sync` (devices paired before it existed must re-pair). */
+    suspend fun canSyncTaste(): Boolean =
+        credentials.current().credential?.grant?.scopes?.contains(MUSE_TASTE_SCOPE) == true
+
+    suspend fun uploadTasteSnapshot(rawBody: ByteArray): MuseTasteSnapshotResult =
+        withAuthorizedRetry { endpoint, credential ->
+            check(MUSE_TASTE_SCOPE in credential.grant.scopes) { "Dieses Gerät hat keinen taste:sync-Scope." }
+            api.putTasteSnapshot(endpoint, credential, rawBody)
+        }
+
+    suspend fun deleteTasteSnapshot(): MuseTasteSnapshotResult = withAuthorizedRetry { endpoint, credential ->
+        api.deleteTasteSnapshot(endpoint, credential)
+    }
+
     suspend fun revokeAndDisconnect() {
         val result = withAuthorizedRetry { endpoint, credential ->
             api.revokeSelf(endpoint, credential)
