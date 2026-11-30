@@ -64,7 +64,18 @@ internal class MuseCompanionRepository @Inject constructor(
         credentials.setEndpoint(endpoint)
     }
 
-    suspend fun createPairing(): MusePairingStart {
+    suspend fun createPairing(): MusePairingStart = try {
+        createPairingWithCurrentKey()
+    } catch (error: MuseApiException) {
+        // The key belongs to a device that Muse already revoked (or still lists
+        // although this install lost its credential, e.g. after a backup
+        // restore). A fresh key lets the user pair again with a new code.
+        if (error.code != "device_revoked" && error.code != "already_paired") throw error
+        identity.deleteLocalIdentity()
+        createPairingWithCurrentKey()
+    }
+
+    private suspend fun createPairingWithCurrentKey(): MusePairingStart {
         val state = credentials.current()
         check(state.credential == null) { "Dieses Gerät ist bereits gekoppelt." }
         mutableNavidromeSetup.value = null
@@ -344,11 +355,20 @@ internal class MuseCompanionRepository @Inject constructor(
     }
 
     suspend fun revokeAndDisconnect() {
-        val result = withAuthorizedRetry { endpoint, credential ->
-            api.revokeSelf(endpoint, credential)
+        val result = try {
+            withAuthorizedRetry { endpoint, credential ->
+                api.revokeSelf(endpoint, credential)
+            }
+        } catch (error: MuseApiException) {
+            // Already removed in Discord: Muse no longer accepts this device,
+            // so only the local connection is left to clear.
+            if (error.code !in DEAD_DEVICE_CODES) throw error
+            null
         }
-        check(result.contract == MUSE_COMPANION_CONTRACT && result.status == "revoked") {
-            "Muse hat den Gerätewiderruf nicht bestätigt."
+        if (result != null) {
+            check(result.contract == MUSE_COMPANION_CONTRACT && result.status == "revoked") {
+                "Muse hat den Gerätewiderruf nicht bestätigt."
+            }
         }
         credentials.clearLocalConnection()
         mutableNavidromeSetup.value = null
@@ -466,3 +486,6 @@ internal class MuseCompanionRepository @Inject constructor(
         Instant.EPOCH
     }
 }
+
+/** Muse answers these once a device was removed in Discord; the local credential is dead. */
+private val DEAD_DEVICE_CODES = setOf("device_revoked", "invalid_refresh_credential", "invalid_access_token")
