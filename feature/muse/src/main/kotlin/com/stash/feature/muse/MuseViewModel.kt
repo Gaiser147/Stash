@@ -3,6 +3,7 @@ package com.stash.feature.muse
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
+import com.stash.core.common.constants.StashConstants
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -183,6 +184,7 @@ internal class MuseViewModel @Inject constructor(
     fun stop() = perform(MuseRemoteAction.stop())
     fun toggleRepeatSong() = state.value.snapshot?.let { perform(MuseRemoteAction.repeatSong(!it.player.repeatSong)) }
     fun toggleRepeatQueue() = state.value.snapshot?.let { perform(MuseRemoteAction.repeatQueue(!it.player.repeatQueue)) }
+    fun toggleAutoplay() = state.value.snapshot?.let { perform(MuseRemoteAction.autoplay(!it.player.autoplay.active)) }
     fun shuffle() = perform(MuseRemoteAction.shuffle())
     fun clearQueue() = perform(MuseRemoteAction.clearQueue())
     fun undoQueueChange() = perform(MuseRemoteAction.undoQueueChange())
@@ -366,7 +368,7 @@ internal class MuseViewModel @Inject constructor(
                             return@launch
                         }
                         is MusePairingPollResult.Paired -> {
-                            mutableState.update { it.copy(message = "Muse-Gerät erfolgreich gekoppelt.") }
+                            mutableState.update { it.copy(message = pairedMessage()) }
                             return@launch
                         }
                     }
@@ -381,6 +383,21 @@ internal class MuseViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Report whether the request inbox configured itself from the pairing. A
+     * failed adoption used to be invisible, leaving the user to wonder why
+     * uploads never started.
+     */
+    private fun pairedMessage(): String = when (val adoption = repository.lastAcquisitionAdoption) {
+        MuseAcquisitionAdoption.Adopted ->
+            "Muse-Gerät gekoppelt. Die Anfragen-Verbindung wurde automatisch eingerichtet."
+        is MuseAcquisitionAdoption.Failed ->
+            "Muse-Gerät gekoppelt, aber die Anfragen-Verbindung konnte nicht automatisch " +
+                "eingerichtet werden (${adoption.reason}). Trage sie unter Einstellungen → " +
+                "Konten & Sync → Muse-Anfragen manuell ein."
+        MuseAcquisitionAdoption.None -> "Muse-Gerät erfolgreich gekoppelt."
     }
 
     private fun refreshSpotifyImportStatusIfNeeded() {
@@ -444,7 +461,11 @@ internal class MuseViewModel @Inject constructor(
             else -> MuseConnectionStage.UNCONFIGURED
         }
         return copy(
-            endpointDraft = endpointDraft.ifBlank { stored.endpoint.orEmpty() },
+            // Prefill the connect field: stored endpoint first, otherwise the
+            // build's default so a fresh install only taps "Koppeln".
+            endpointDraft = endpointDraft
+                .ifBlank { stored.endpoint.orEmpty() }
+                .ifBlank { StashConstants.MUSE_DEFAULT_ENDPOINT },
             endpoint = stored.endpoint,
             connectionStage = stage,
             pairing = stored.pendingPairing?.let { MusePairingUi(it.pairingCode, it.expiresAt) },
