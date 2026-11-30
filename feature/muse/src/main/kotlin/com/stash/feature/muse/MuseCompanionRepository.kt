@@ -3,9 +3,13 @@ package com.stash.feature.muse
 import android.content.Context
 import android.os.Build
 import com.stash.core.common.AcquisitionTokenSink
+import com.stash.core.common.CompanionServerSetupSink
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -15,6 +19,7 @@ import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.io.IOException
+import java.net.URI
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +32,7 @@ internal class MuseCompanionRepository @Inject constructor(
     private val identity: MuseDeviceIdentity,
     private val manifestAdapter: MusePrivateManifestAdapter,
     private val acquisitionTokenSink: AcquisitionTokenSink,
+    private val serverSetupSink: CompanionServerSetupSink,
 ) {
     private val refreshMutex = Mutex()
     private val json = Json { encodeDefaults = true; explicitNulls = false }
@@ -39,6 +45,11 @@ internal class MuseCompanionRepository @Inject constructor(
     @Volatile
     var lastAcquisitionAdoption: MuseAcquisitionAdoption = MuseAcquisitionAdoption.None
         private set
+
+    private val setupMutex = Mutex()
+    private val mutableNavidromeSetup = MutableStateFlow<MuseNavidromeSetupResult?>(null)
+    val navidromeSetup = mutableNavidromeSetup.asStateFlow()
+    val lastNavidromeSetup: MuseNavidromeSetupResult? get() = mutableNavidromeSetup.value
 
     val storedState: Flow<MuseStoredState> = credentials.state
 
@@ -56,6 +67,8 @@ internal class MuseCompanionRepository @Inject constructor(
     suspend fun createPairing(): MusePairingStart {
         val state = credentials.current()
         check(state.credential == null) { "Dieses Gerät ist bereits gekoppelt." }
+        mutableNavidromeSetup.value = null
+        lastAcquisitionAdoption = MuseAcquisitionAdoption.None
         val endpoint = state.endpoint ?: error("Bitte zuerst die Muse-Adresse speichern.")
         val capabilities = api.capabilities(endpoint)
         check(capabilities.contract == MUSE_COMPANION_CONTRACT && "pairing_challenge" in capabilities.capabilities) {
@@ -112,7 +125,13 @@ internal class MuseCompanionRepository @Inject constructor(
                     // Running afterwards means the suspending sink call never
                     // completes, which silently left the request inbox unconfigured.
                     adoptAcquisitionToken(result.response)
-                    credentials.savePaired(endpoint, result.response)
+                    // Setup needs the saved credential. Saving it cancels this
+                    // polling job via the UI's stored-state collector, so shield
+                    // both operations and publish the outcome independently.
+                    withContext(NonCancellable) {
+                        credentials.savePaired(endpoint, result.response)
+                        setUpNavidrome()
+                    }
                 }
             }
         }
@@ -274,6 +293,56 @@ internal class MuseCompanionRepository @Inject constructor(
         api.deleteTasteSnapshot(endpoint, credential)
     }
 
+    /** Optional account provisioning must never turn a successful pairing into a failure. */
+    suspend fun setUpNavidrome(): MuseNavidromeSetupResult = setupMutex.withLock {
+        val result = try {
+            val state = credentials.current()
+            val credential = state.credential ?: error("Muse-Gerät ist nicht gekoppelt.")
+            if (MUSE_NAVIDROME_SCOPE !in credential.grant.scopes) {
+                MuseNavidromeSetupResult.NotSupported
+            } else {
+                val endpoint = state.endpoint ?: error("Muse-Adresse fehlt.")
+                val capabilities = api.capabilities(endpoint)
+                if (capabilities.contract != MUSE_COMPANION_CONTRACT ||
+                    "navidrome_account" !in capabilities.capabilities
+                ) {
+                    MuseNavidromeSetupResult.NotSupported
+                } else {
+                    val response = withAuthorizedRetry { authorizedEndpoint, authorizedCredential ->
+                        api.fetchNavidromeAccount(authorizedEndpoint, authorizedCredential)
+                    }
+                    check(response.contract == MUSE_NAVIDROME_ACCOUNT_CONTRACT && response.status == "ready")
+                    val account = response.navidrome
+                    check(account.url.isNotBlank() && account.username.isNotBlank() && account.password.isNotBlank())
+                    // Reject malformed upload data before replacing a working account.
+                    // Keep this URI check aligned with the HTTPS-only ingest preferences.
+                    response.ingest?.let {
+                        check(it.token.isNotBlank())
+                        val uri = URI(it.url.trim().trimEnd('/'))
+                        check(uri.scheme?.lowercase() == "https" && !uri.host.isNullOrBlank())
+                        check(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
+                        check(uri.port == -1 || uri.port in 1..65535)
+                    }
+                    serverSetupSink.acceptNavidromeAccount(account.url, account.username, account.password)
+                    response.ingest?.let { serverSetupSink.acceptIngestConnection(it.url, it.token) }
+                    MuseNavidromeSetupResult.Configured(account.username, response.ingest != null)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: MuseApiException) {
+            when (error.statusCode) {
+                403, 404 -> MuseNavidromeSetupResult.NotSupported
+                503 -> MuseNavidromeSetupResult.Failed("Navidrome ist auf dem Muse-Server noch nicht eingerichtet.")
+                else -> MuseNavidromeSetupResult.Failed("Navidrome-Einrichtung fehlgeschlagen (HTTP ${error.statusCode}).")
+            }
+        } catch (_: Exception) {
+            // Neither parser nor storage exceptions may expose response credentials.
+            MuseNavidromeSetupResult.Failed("Navidrome konnte nicht eingerichtet werden. Bitte erneut versuchen.")
+        }
+        result.also { mutableNavidromeSetup.value = it }
+    }
+
     suspend fun revokeAndDisconnect() {
         val result = withAuthorizedRetry { endpoint, credential ->
             api.revokeSelf(endpoint, credential)
@@ -282,6 +351,7 @@ internal class MuseCompanionRepository @Inject constructor(
             "Muse hat den Gerätewiderruf nicht bestätigt."
         }
         credentials.clearLocalConnection()
+        mutableNavidromeSetup.value = null
         identity.deleteLocalIdentity()
     }
 

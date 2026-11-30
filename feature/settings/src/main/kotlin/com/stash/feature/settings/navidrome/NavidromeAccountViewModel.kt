@@ -26,6 +26,7 @@ data class NavidromeAccountUiState(
     val checking: Boolean = false,
     val message: String? = null,
     val messageIsError: Boolean = false,
+    val configuredByMuse: Boolean = false,
 ) {
     val configured: Boolean get() = serverUrl.isNotBlank() && username.isNotBlank() && passwordConfigured
 }
@@ -56,6 +57,7 @@ class NavidromeAccountViewModel @Inject constructor(
             passwordError = config.passwordDecryptionFailed,
             scrobbleEnabled = config.scrobbleEnabled,
             pendingScrobbles = pending,
+            configuredByMuse = config.configuredByMuse,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NavidromeAccountUiState())
 

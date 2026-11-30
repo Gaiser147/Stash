@@ -71,6 +71,7 @@ internal data class MuseUiState(
     val importPreview: MuseImportPreviewUi? = null,
     val importBusy: Boolean = false,
     val tasteShare: MuseTasteShareState = MuseTasteShareState(),
+    val navidromeSetup: MuseNavidromeSetupResult? = null,
 )
 
 @HiltViewModel
@@ -90,6 +91,13 @@ internal class MuseViewModel @Inject constructor(
     private var visible = false
 
     init {
+        viewModelScope.launch {
+            repository.navidromeSetup.collectLatest { result ->
+                mutableState.update {
+                    it.copy(navidromeSetup = result, message = result?.userMessage() ?: it.message)
+                }
+            }
+        }
         viewModelScope.launch {
             tastePreferences.state.collectLatest { share ->
                 mutableState.update { it.copy(tasteShare = share) }
@@ -130,6 +138,7 @@ internal class MuseViewModel @Inject constructor(
     }
 
     fun startPairing() = runBusy {
+        repository.configureEndpoint(state.value.endpointDraft)
         repository.createPairing()
         mutableState.update {
             it.copy(message = "Code in Discord unter /music → Geräte bestätigen.")
@@ -139,6 +148,11 @@ internal class MuseViewModel @Inject constructor(
     fun cancelPairing() = runBusy {
         repository.cancelPendingPairing()
         mutableState.update { it.copy(message = "Kopplung lokal abgebrochen.") }
+    }
+
+    fun setUpNavidrome() = runBusy {
+        val result = repository.setUpNavidrome()
+        mutableState.update { it.copy(navidromeSetup = result, message = result.userMessage()) }
     }
 
     fun disconnectLocally() = runBusy {
@@ -422,14 +436,17 @@ internal class MuseViewModel @Inject constructor(
      * failed adoption used to be invisible, leaving the user to wonder why
      * uploads never started.
      */
-    private fun pairedMessage(): String = when (val adoption = repository.lastAcquisitionAdoption) {
-        MuseAcquisitionAdoption.Adopted ->
-            "Muse-Gerät gekoppelt. Die Anfragen-Verbindung wurde automatisch eingerichtet."
-        is MuseAcquisitionAdoption.Failed ->
-            "Muse-Gerät gekoppelt, aber die Anfragen-Verbindung konnte nicht automatisch " +
-                "eingerichtet werden (${adoption.reason}). Trage sie unter Einstellungen → " +
-                "Konten & Sync → Muse-Anfragen manuell ein."
-        MuseAcquisitionAdoption.None -> "Muse-Gerät erfolgreich gekoppelt."
+    private fun pairedMessage(): String {
+        val acquisitionMessage = when (val adoption = repository.lastAcquisitionAdoption) {
+            MuseAcquisitionAdoption.Adopted ->
+                "Muse-Gerät gekoppelt. Die Anfragen-Verbindung wurde automatisch eingerichtet."
+            is MuseAcquisitionAdoption.Failed ->
+                "Muse-Gerät gekoppelt, aber die Anfragen-Verbindung konnte nicht automatisch " +
+                    "eingerichtet werden (${adoption.reason}). Trage sie unter Einstellungen → " +
+                    "Konten & Sync → Muse-Anfragen manuell ein."
+            MuseAcquisitionAdoption.None -> "Muse-Gerät erfolgreich gekoppelt."
+        }
+        return listOfNotNull(acquisitionMessage, repository.lastNavidromeSetup?.userMessage()).joinToString(" ")
     }
 
     private fun refreshSpotifyImportStatusIfNeeded() {
@@ -547,4 +564,10 @@ internal class MuseViewModel @Inject constructor(
     private companion object {
         const val PAIRING_POLL_INTERVAL_MS = 5_000L
     }
+}
+
+internal fun MuseNavidromeSetupResult.userMessage(): String = when (this) {
+    is MuseNavidromeSetupResult.Configured -> "Navidrome verbunden als $username"
+    MuseNavidromeSetupResult.NotSupported -> "Server unterstützt das noch nicht"
+    is MuseNavidromeSetupResult.Failed -> message
 }

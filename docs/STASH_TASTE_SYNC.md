@@ -1,8 +1,38 @@
 # Stash → Muse taste sync (`taste-snapshot.v1`)
 
-One-way: the Stash app tells the Muse Discord bot what one listener likes, so
-Discord autoplay and "✨ Für dich" pick songs the way Stash's own autoplay
-engine would. Nothing flows back to the phone.
+Taste sync is one-way: the Stash app tells the Muse Discord bot what one listener
+likes, so Discord autoplay and "✨ Für dich" pick songs the way Stash's own autoplay
+engine would. Account setup below is a separate Muse-to-phone exchange.
+
+## Automatic Navidrome setup after pairing
+
+The Muse endpoint is prefilled. Tap **Koppeln**, confirm the eight-digit code in
+Discord under **/music → Geräte**, and Stash saves the pairing and automatically
+requests `POST /companion/v1/navidrome/account` with the signed JSON body `{}`.
+This uses the same bearer access token and `X-Muse-*` proof as taste sync, with
+scope `navidrome:account` and gateway capability `navidrome_account`.
+
+A `navidrome-account.v1` / `ready` response supplies the personal Navidrome
+account plus an optional `ingest` upload connection. The common
+`CompanionServerSetupSink` bridge stores these through the existing encrypted
+`NavidromeServerPreferences` and `NavidromeExportPreferences`. Passwords and
+tokens are never displayed or logged. Upload scheduling, network/charging
+choices, and scrobbling toggles retain their existing values; automatic export
+is **not enabled** by setup. If `ingest` is omitted, an existing upload connection
+is kept. Both the account URL and the ingest URL must be HTTPS.
+
+Setup survives the UI cancelling the pairing poll when credentials are saved.
+Its outcome is reported independently, and setup failures never undo pairing.
+On **Muse → Gerät & Sync**, **Navidrome einrichten** retries setup and shows the
+account username, an unsupported-server notice, or an error. Missing
+scope/capability and HTTP 403/404 mean unsupported (older pairings must re-pair
+to gain the scope); HTTP 503 means Muse cannot provision the account yet.
+
+Both **Your Navidrome** settings sections show
+“Automatisch über die Muse-Kopplung eingerichtet” for connections supplied by
+Muse. Manual editing remains available; saving manually or removing the
+connection clears its provenance hint. Revoking the Muse device does not delete
+the personal Navidrome account or the locally adopted connection.
 
 ## Opt-in and lifecycle
 

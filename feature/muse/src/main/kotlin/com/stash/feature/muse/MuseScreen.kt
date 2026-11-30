@@ -321,6 +321,7 @@ private fun MuseScreenContent(
                         MuseSection.DEVICES -> item {
                             DeviceCard(
                                 state = state,
+                                onSetUpNavidrome = viewModel::setUpNavidrome,
                                 onTasteSharing = viewModel::setTasteSharing,
                                 onDisconnect = { showDisconnectConfirmation = true },
                                 onCreateImportIdentity = { showImportIdentityConfirmation = true },
@@ -370,8 +371,10 @@ private fun PairingSetupCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Muse verbinden", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Trage die HTTPS-Adresse deines Muse-Gateways ein. Stash enthält absichtlich keinen " +
-                    "voreingestellten Produktionsserver.",
+                "Die Muse-Adresse ist vorausgefüllt und kann geändert werden. Tippe auf Koppeln " +
+                    "und bestätige den angezeigten Code in Discord unter /music → Geräte. " +
+                    "Navidrome und die Upload-Verbindung werden anschließend automatisch eingerichtet, " +
+                    "wenn der Server sie bereitstellt.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -392,7 +395,7 @@ private fun PairingSetupCard(
                 ) { Text("Adresse speichern") }
                 Button(
                     onClick = onStartPairing,
-                    enabled = !state.busy && state.endpoint != null,
+                    enabled = !state.busy && state.endpointDraft.isNotBlank(),
                 ) {
                     if (state.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.Link, contentDescription = null)
@@ -763,6 +766,7 @@ private fun QueueRow(
 @Composable
 private fun DeviceCard(
     state: MuseUiState,
+    onSetUpNavidrome: () -> Unit,
     onTasteSharing: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     onCreateImportIdentity: () -> Unit,
@@ -785,6 +789,23 @@ private fun DeviceCard(
             }
             Text("Scopes", style = MaterialTheme.typography.labelLarge)
             Text(device.scopes.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onSetUpNavidrome, enabled = !state.busy) {
+                Text("Navidrome einrichten")
+            }
+            state.navidromeSetup?.let { result ->
+                Text(
+                    result.userMessage(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result is MuseNavidromeSetupResult.Failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                if (result is MuseNavidromeSetupResult.Configured && result.ingestConfigured) {
+                    Text("Upload-Verbindung eingerichtet.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if ("worker:claim" in device.scopes) {
                 Text(
                     "Download-Node ist freigegeben. Opportunistische Jobs laufen weiterhin über WorkManager; " +

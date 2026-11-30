@@ -477,6 +477,7 @@ class SettingsViewModel @Inject constructor(
             navidromeExportUrl = navidromeExport.serverUrl,
             navidromeExportTokenConfigured = navidromeExport.tokenConfigured,
             navidromeExportTokenError = navidromeExport.tokenDecryptionFailed,
+            navidromeExportConfiguredByMuse = navidromeExport.configuredByMuse,
             navidromeExportWifiOnly = navidromeExport.wifiOnly,
             navidromeExportChargingOnly = navidromeExport.chargingOnly,
             navidromeExportLastAttemptAt = navidromeExport.lastAttemptAt,

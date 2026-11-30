@@ -482,3 +482,38 @@ internal data class MuseTasteSnapshotResult(
 )
 
 internal const val MUSE_TASTE_SCOPE = "taste:sync"
+
+internal const val MUSE_NAVIDROME_SCOPE = "navidrome:account"
+internal const val MUSE_NAVIDROME_ACCOUNT_CONTRACT = "navidrome-account.v1"
+
+@Serializable
+internal data class MuseNavidromeAccountResponse(
+    val contract: String,
+    val status: String,
+    val navidrome: MuseNavidromeAccount,
+    val ingest: MuseIngestConnection? = null,
+)
+
+@Serializable
+internal data class MuseNavidromeAccount(
+    val url: String,
+    val username: String,
+    val password: String,
+    val created: Boolean,
+) {
+    override fun toString(): String = "MuseNavidromeAccount([REDACTED])"
+}
+
+@Serializable
+internal data class MuseIngestConnection(
+    val url: String,
+    val token: String,
+) {
+    override fun toString(): String = "MuseIngestConnection([REDACTED])"
+}
+
+internal sealed interface MuseNavidromeSetupResult {
+    data class Configured(val username: String, val ingestConfigured: Boolean) : MuseNavidromeSetupResult
+    data object NotSupported : MuseNavidromeSetupResult
+    data class Failed(val message: String) : MuseNavidromeSetupResult
+}

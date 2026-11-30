@@ -51,6 +51,13 @@ fun NavidromeAccountSection(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Navidrome account", style = MaterialTheme.typography.titleMedium)
+        if (state.configuredByMuse) {
+            Text(
+                "Automatisch über die Muse-Kopplung eingerichtet",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             "Your login on the Navidrome server itself. Stash reports what you listen to, and Navidrome " +
                 "forwards it to the Last.fm or ListenBrainz accounts you linked there.",

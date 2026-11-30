@@ -36,6 +36,7 @@ data class NavidromeServerConfig(
     val password: String,
     val scrobbleEnabled: Boolean,
     val passwordDecryptionFailed: Boolean = false,
+    val configuredByMuse: Boolean = false,
 ) {
     val configured: Boolean get() =
         NavidromeEndpoint.normalize(serverUrl) != null && username.isNotBlank() && password.isNotBlank()
@@ -58,6 +59,7 @@ class NavidromeServerPreferences @Inject constructor(
         val username = stringPreferencesKey("username")
         val encryptedPassword = stringPreferencesKey("password_encrypted_v1")
         val scrobbleEnabled = booleanPreferencesKey("scrobble_enabled")
+        val configuredByMuse = booleanPreferencesKey("configured_by_muse")
     }
 
     val config: Flow<NavidromeServerConfig> = context.navidromeServerDataStore.data.map(::decode)
@@ -70,7 +72,12 @@ class NavidromeServerPreferences @Inject constructor(
      * `md5(password + salt)` sent with the salt, which a different host could
      * attack offline, so a new URL needs the password typed again.
      */
-    suspend fun saveConnection(serverUrl: String, username: String, replacementPassword: String) {
+    suspend fun saveConnection(
+        serverUrl: String,
+        username: String,
+        replacementPassword: String,
+        configuredByMuse: Boolean = false,
+    ) {
         val normalized = requireNotNull(NavidromeEndpoint.normalize(serverUrl)) {
             "Use an HTTPS server URL without credentials, query parameters, or a fragment."
         }
@@ -90,6 +97,7 @@ class NavidromeServerPreferences @Inject constructor(
             it[Keys.serverUrl] = normalized
             it[Keys.username] = user
             it[Keys.encryptedPassword] = encrypted
+            it[Keys.configuredByMuse] = configuredByMuse
         }
     }
 
@@ -98,6 +106,7 @@ class NavidromeServerPreferences @Inject constructor(
             it.remove(Keys.serverUrl)
             it.remove(Keys.username)
             it.remove(Keys.encryptedPassword)
+            it.remove(Keys.configuredByMuse)
         }
     }
 
@@ -118,6 +127,7 @@ class NavidromeServerPreferences @Inject constructor(
             password = password.orEmpty(),
             scrobbleEnabled = prefs[Keys.scrobbleEnabled] ?: true,
             passwordDecryptionFailed = !encrypted.isNullOrBlank() && password == null,
+            configuredByMuse = prefs[Keys.configuredByMuse] ?: false,
         )
     }
 }

@@ -42,6 +42,7 @@ data class NavidromeExportConfig(
     val lastSuccessAt: Long,
     val lastResult: String,
     val tokenDecryptionFailed: Boolean = false,
+    val configuredByMuse: Boolean = false,
 ) {
     val tokenConfigured: Boolean get() = token.isNotBlank()
     val configured: Boolean get() =
@@ -83,6 +84,7 @@ class NavidromeExportPreferences @Inject constructor(
         val fullExportRetryIds = stringSetPreferencesKey("full_export_retry_track_ids")
         val featuresServer = stringPreferencesKey("audio_features_server")
         val featuresAfter = longPreferencesKey("audio_features_after_seq")
+        val configuredByMuse = booleanPreferencesKey("configured_by_muse")
     }
 
     val config: Flow<NavidromeExportConfig> = context.navidromeExportDataStore.data.map(::decode)
@@ -101,7 +103,7 @@ class NavidromeExportPreferences @Inject constructor(
         return decode(prefs)
     }
 
-    suspend fun saveConnection(serverUrl: String, replacementToken: String) {
+    suspend fun saveConnection(serverUrl: String, replacementToken: String, configuredByMuse: Boolean = false) {
         val normalized = requireNotNull(NavidromeEndpoint.normalize(serverUrl)) {
             "Use an HTTPS ingest URL without credentials, query parameters, or a fragment."
         }
@@ -114,6 +116,7 @@ class NavidromeExportPreferences @Inject constructor(
             it[Keys.encryptedToken] = encrypted
             it.remove(Keys.legacyPlaintextToken)
             it[Keys.lastResult] = "configuration_saved"
+            it[Keys.configuredByMuse] = configuredByMuse
         }
     }
 
@@ -124,6 +127,7 @@ class NavidromeExportPreferences @Inject constructor(
             it.remove(Keys.encryptedToken)
             it.remove(Keys.legacyPlaintextToken)
             it[Keys.lastResult] = "configuration_cleared"
+            it.remove(Keys.configuredByMuse)
         }
     }
 
@@ -232,6 +236,7 @@ class NavidromeExportPreferences @Inject constructor(
             lastSuccessAt = prefs[Keys.lastSuccessAt] ?: 0L,
             lastResult = prefs[Keys.lastResult].orEmpty(),
             tokenDecryptionFailed = tokenDecryptionFailed,
+            configuredByMuse = prefs[Keys.configuredByMuse] ?: false,
         )
     }
 
