@@ -101,12 +101,28 @@ internal data class MusePairingPairedResponse(
     val accessTokenExpiresAt: String,
     val refreshToken: String,
     val refreshTokenExpiresAt: String,
+    // Optional per-device acquisition credential. Older Muse servers omit both
+    // fields; ignoreUnknownKeys keeps this backward compatible.
+    val acquisitionToken: String? = null,
+    val acquisitionEndpoint: String? = null,
 )
 
 internal sealed interface MusePairingPollResult {
     data object Pending : MusePairingPollResult
     data object Expired : MusePairingPollResult
     data class Paired(val response: MusePairingPairedResponse) : MusePairingPollResult
+}
+
+/**
+ * Whether the device-bound acquisition credential delivered with a pairing was
+ * stored successfully. A failure leaves remote control working, but the request
+ * inbox then needs manual configuration — so it must stay visible instead of
+ * being swallowed.
+ */
+internal sealed interface MuseAcquisitionAdoption {
+    data object None : MuseAcquisitionAdoption
+    data object Adopted : MuseAcquisitionAdoption
+    data class Failed(val reason: String) : MuseAcquisitionAdoption
 }
 
 @Serializable
@@ -240,6 +256,20 @@ internal data class MuseSong(
     }
 }
 
+/**
+ * Session-scoped Navidrome autoplay state. Older Muse servers omit the object,
+ * so it defaults to unavailable rather than failing the whole snapshot.
+ */
+@Serializable
+internal data class MuseAutoplayState(
+    val available: Boolean = false,
+    val active: Boolean = false,
+    val queuedTrackCount: Int = 0,
+    val maxTrackCount: Int = 0,
+    val remainingTrackCount: Int = 0,
+    val lastResult: String = "never",
+)
+
 @Serializable
 internal data class MusePlayerState(
     val phase: String,
@@ -250,6 +280,7 @@ internal data class MusePlayerState(
     val repeatQueue: Boolean,
     val playerRevision: Long,
     val queueRevision: Long,
+    val autoplay: MuseAutoplayState = MuseAutoplayState(),
     val current: MuseSong? = null,
     val queue: List<MuseSong> = emptyList(),
     val queueLength: Int,
@@ -440,3 +471,49 @@ internal data class MuseSpotifyImportDisconnectResult(
     val contract: String,
     val deleted: Boolean,
 )
+
+/** Muse's answer to a taste-snapshot upload or delete. */
+@Serializable
+internal data class MuseTasteSnapshotResult(
+    val contract: String,
+    val status: String,
+    val trackCount: Int = 0,
+    val matchedCount: Int = 0,
+)
+
+internal const val MUSE_TASTE_SCOPE = "taste:sync"
+
+internal const val MUSE_NAVIDROME_SCOPE = "navidrome:account"
+internal const val MUSE_NAVIDROME_ACCOUNT_CONTRACT = "navidrome-account.v1"
+
+@Serializable
+internal data class MuseNavidromeAccountResponse(
+    val contract: String,
+    val status: String,
+    val navidrome: MuseNavidromeAccount,
+    val ingest: MuseIngestConnection? = null,
+)
+
+@Serializable
+internal data class MuseNavidromeAccount(
+    val url: String,
+    val username: String,
+    val password: String,
+    val created: Boolean,
+) {
+    override fun toString(): String = "MuseNavidromeAccount([REDACTED])"
+}
+
+@Serializable
+internal data class MuseIngestConnection(
+    val url: String,
+    val token: String,
+) {
+    override fun toString(): String = "MuseIngestConnection([REDACTED])"
+}
+
+internal sealed interface MuseNavidromeSetupResult {
+    data class Configured(val username: String, val ingestConfigured: Boolean) : MuseNavidromeSetupResult
+    data object NotSupported : MuseNavidromeSetupResult
+    data class Failed(val message: String) : MuseNavidromeSetupResult
+}

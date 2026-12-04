@@ -54,9 +54,9 @@ class NavidromeServerPreferencesTest {
         assertThat(preferences.current().password).isEqualTo("other-pass")
     }
 
-    @Test fun `plain http is rejected`() = runTest {
+    @Test fun `public plain http is rejected`() = runTest {
         val failure = runCatching {
-            preferences.saveConnection("http://100.121.106.101:4533", "stash", "pw")
+            preferences.saveConnection("http://music.example.test:4533", "stash", "pw")
         }.exceptionOrNull()
         assertThat(failure).isInstanceOf(IllegalArgumentException::class.java)
     }

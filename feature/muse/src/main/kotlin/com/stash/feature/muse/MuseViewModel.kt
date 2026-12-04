@@ -3,6 +3,7 @@ package com.stash.feature.muse
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
+import com.stash.core.common.constants.StashConstants
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -16,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.stash.core.common.TasteSyncTrigger
 import javax.inject.Inject
 import kotlin.math.min
 
@@ -68,12 +70,16 @@ internal data class MuseUiState(
     val spotifyImportProfile: MuseSpotifyImportProfile? = null,
     val importPreview: MuseImportPreviewUi? = null,
     val importBusy: Boolean = false,
+    val tasteShare: MuseTasteShareState = MuseTasteShareState(),
+    val navidromeSetup: MuseNavidromeSetupResult? = null,
 )
 
 @HiltViewModel
 internal class MuseViewModel @Inject constructor(
     private val repository: MuseCompanionRepository,
     private val documentReader: MuseDocumentReader,
+    private val tastePreferences: MuseTastePreferences,
+    private val tasteSyncTrigger: TasteSyncTrigger,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(MuseUiState())
     val state: StateFlow<MuseUiState> = mutableState.asStateFlow()
@@ -85,6 +91,18 @@ internal class MuseViewModel @Inject constructor(
     private var visible = false
 
     init {
+        viewModelScope.launch {
+            repository.navidromeSetup.collectLatest { result ->
+                mutableState.update {
+                    it.copy(navidromeSetup = result, message = result?.userMessage() ?: it.message)
+                }
+            }
+        }
+        viewModelScope.launch {
+            tastePreferences.state.collectLatest { share ->
+                mutableState.update { it.copy(tasteShare = share) }
+            }
+        }
         viewModelScope.launch {
             repository.storedState.collectLatest { stored ->
                 mutableState.update { previous -> previous.fromStored(stored) }
@@ -120,6 +138,7 @@ internal class MuseViewModel @Inject constructor(
     }
 
     fun startPairing() = runBusy {
+        repository.configureEndpoint(state.value.endpointDraft)
         repository.createPairing()
         mutableState.update {
             it.copy(message = "Code in Discord unter /music → Geräte bestätigen.")
@@ -129,6 +148,11 @@ internal class MuseViewModel @Inject constructor(
     fun cancelPairing() = runBusy {
         repository.cancelPendingPairing()
         mutableState.update { it.copy(message = "Kopplung lokal abgebrochen.") }
+    }
+
+    fun setUpNavidrome() = runBusy {
+        val result = repository.setUpNavidrome()
+        mutableState.update { it.copy(navidromeSetup = result, message = result.userMessage()) }
     }
 
     fun disconnectLocally() = runBusy {
@@ -183,12 +207,36 @@ internal class MuseViewModel @Inject constructor(
     fun stop() = perform(MuseRemoteAction.stop())
     fun toggleRepeatSong() = state.value.snapshot?.let { perform(MuseRemoteAction.repeatSong(!it.player.repeatSong)) }
     fun toggleRepeatQueue() = state.value.snapshot?.let { perform(MuseRemoteAction.repeatQueue(!it.player.repeatQueue)) }
+    fun toggleAutoplay() = state.value.snapshot?.let { perform(MuseRemoteAction.autoplay(!it.player.autoplay.active)) }
     fun shuffle() = perform(MuseRemoteAction.shuffle())
     fun clearQueue() = perform(MuseRemoteAction.clearQueue())
     fun undoQueueChange() = perform(MuseRemoteAction.undoQueueChange())
     fun removeQueueEntry(entryId: String) = perform(MuseRemoteAction.remove(listOf(entryId)))
     fun moveQueueEntry(entryId: String, oneBasedPosition: Int) =
         perform(MuseRemoteAction.move(entryId, oneBasedPosition.coerceIn(1, 10_000)))
+
+    /**
+     * "Geschmack mit Discord teilen". Turning it on sends a snapshot right
+     * away; turning it off also deletes what Muse holds for this user.
+     */
+    fun setTasteSharing(enabled: Boolean) {
+        tastePreferences.setEnabled(enabled)
+        if (enabled) {
+            tasteSyncTrigger.syncNow()
+            mutableState.update { it.copy(message = "Dein Geschmack wird jetzt an Muse übertragen.") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.deleteTasteSnapshot() }
+                .onSuccess {
+                    tastePreferences.recordResult("Bei Muse gelöscht")
+                    mutableState.update { it.copy(message = "Muse hat deinen Geschmack gelöscht.") }
+                }
+                .onFailure { error ->
+                    mutableState.update { it.copy(error = "Löschen bei Muse fehlgeschlagen: ${error.message}") }
+                }
+        }
+    }
 
     fun clearNotice() {
         mutableState.update { it.copy(message = null, error = null) }
@@ -366,7 +414,7 @@ internal class MuseViewModel @Inject constructor(
                             return@launch
                         }
                         is MusePairingPollResult.Paired -> {
-                            mutableState.update { it.copy(message = "Muse-Gerät erfolgreich gekoppelt.") }
+                            mutableState.update { it.copy(message = pairedMessage()) }
                             return@launch
                         }
                     }
@@ -381,6 +429,24 @@ internal class MuseViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Report whether the request inbox configured itself from the pairing. A
+     * failed adoption used to be invisible, leaving the user to wonder why
+     * uploads never started.
+     */
+    private fun pairedMessage(): String {
+        val acquisitionMessage = when (val adoption = repository.lastAcquisitionAdoption) {
+            MuseAcquisitionAdoption.Adopted ->
+                "Muse-Gerät gekoppelt. Die Anfragen-Verbindung wurde automatisch eingerichtet."
+            is MuseAcquisitionAdoption.Failed ->
+                "Muse-Gerät gekoppelt, aber die Anfragen-Verbindung konnte nicht automatisch " +
+                    "eingerichtet werden (${adoption.reason}). Trage sie unter Einstellungen → " +
+                    "Konten & Sync → Muse-Anfragen manuell ein."
+            MuseAcquisitionAdoption.None -> "Muse-Gerät erfolgreich gekoppelt."
+        }
+        return listOfNotNull(acquisitionMessage, repository.lastNavidromeSetup?.userMessage()).joinToString(" ")
     }
 
     private fun refreshSpotifyImportStatusIfNeeded() {
@@ -444,7 +510,11 @@ internal class MuseViewModel @Inject constructor(
             else -> MuseConnectionStage.UNCONFIGURED
         }
         return copy(
-            endpointDraft = endpointDraft.ifBlank { stored.endpoint.orEmpty() },
+            // Prefill the connect field: stored endpoint first, otherwise the
+            // build's default so a fresh install only taps "Koppeln".
+            endpointDraft = endpointDraft
+                .ifBlank { stored.endpoint.orEmpty() }
+                .ifBlank { StashConstants.MUSE_DEFAULT_ENDPOINT },
             endpoint = stored.endpoint,
             connectionStage = stage,
             pairing = stored.pendingPairing?.let { MusePairingUi(it.pairingCode, it.expiresAt) },
@@ -494,4 +564,10 @@ internal class MuseViewModel @Inject constructor(
     private companion object {
         const val PAIRING_POLL_INTERVAL_MS = 5_000L
     }
+}
+
+internal fun MuseNavidromeSetupResult.userMessage(): String = when (this) {
+    is MuseNavidromeSetupResult.Configured -> "Navidrome verbunden als $username"
+    MuseNavidromeSetupResult.NotSupported -> "Server unterstützt das noch nicht"
+    is MuseNavidromeSetupResult.Failed -> message
 }

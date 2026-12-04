@@ -302,6 +302,35 @@ interface ListeningEventDao {
     ): List<TrackPlayCount>
 
     /**
+     * Every habitual "A then B" pair since [sinceMs]: B started within
+     * [windowMs] after A. The same definition as [getTransitionsFrom], but
+     * across the whole history, for the taste snapshot sent to the Muse bot.
+     */
+    @Query(
+        """
+        SELECT e1.track_id AS fromTrackId, e2.track_id AS toTrackId, COUNT(*) AS plays
+        FROM listening_events e1
+        INNER JOIN listening_events e2
+            ON e2.started_at > e1.started_at
+           AND e2.started_at <= e1.started_at + :windowMs
+           AND e2.track_id != e1.track_id
+        WHERE e1.started_at >= :sinceMs
+        GROUP BY e1.track_id, e2.track_id
+        HAVING COUNT(*) >= :minPlays
+        ORDER BY plays DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getAllTransitions(
+        sinceMs: Long,
+        windowMs: Long,
+        minPlays: Int = 2,
+        limit: Int = 2000,
+    ): List<TrackTransition>
+
+    data class TrackTransition(val fromTrackId: Long, val toTrackId: Long, val plays: Int)
+
+    /**
      * The songs heard most recently, newest first, one row per track. Songs
      * that were played to the end sort before ones that were only started,
      * so a burst of skips doesn't become the seed of a new mix. Seeds

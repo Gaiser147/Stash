@@ -78,6 +78,13 @@ fun NavidromeExportSection(
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        if (state.navidromeExportConfiguredByMuse) {
+            Text(
+                "Automatisch über die Muse-Kopplung eingerichtet",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             text = "Uploads only downloaded audio, album art, and playlist files to your authenticated stash-ingest endpoint. It never sends Spotify account data.",
             style = MaterialTheme.typography.bodySmall,

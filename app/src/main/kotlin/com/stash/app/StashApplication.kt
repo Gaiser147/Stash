@@ -311,6 +311,8 @@ class StashApplication : Application(), Configuration.Provider {
         }
         YtDlpUpdateWorker.schedulePeriodicUpdate(this)
         com.stash.data.download.export.NavidromeAudioFeaturesWorker.schedulePeriodic(this)
+        // Daily taste snapshot for the Muse bot; a no-op until the user opts in.
+        com.stash.core.data.taste.MuseTasteSyncWorker.schedulePeriodic(this)
         UpdateCheckWorker.schedulePeriodicCheck(this)
 
         // Stash Mixes scheduling. Daily refresh for mix regeneration,

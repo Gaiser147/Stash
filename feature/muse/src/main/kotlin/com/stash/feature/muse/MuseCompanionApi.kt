@@ -35,10 +35,15 @@ internal data class MuseCapabilities(
 /** Raw HTTP implementation of the stable `muse-companion/v1` contract. */
 @Singleton
 internal class MuseCompanionApi @Inject constructor(
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
     private val identity: MuseDeviceIdentity,
 ) {
     private val json = MuseCompanionJson
+    // Account responses contain passwords and ingest tokens, including in debug builds.
+    private val httpClient = httpClient.newBuilder().apply {
+        interceptors().removeAll { it.javaClass.name == "okhttp3.logging.HttpLoggingInterceptor" }
+        networkInterceptors().removeAll { it.javaClass.name == "okhttp3.logging.HttpLoggingInterceptor" }
+    }.build()
 
     suspend fun capabilities(endpoint: String): MuseCapabilities {
         val request = Request.Builder()
@@ -218,6 +223,49 @@ internal class MuseCompanionApi @Inject constructor(
         )
         return executeJson(request)
     }
+
+    /** One-way taste sync: replaces what Muse holds for this device's Discord user. */
+    suspend fun putTasteSnapshot(
+        endpoint: String,
+        credential: MusePairedCredential,
+        rawBody: ByteArray,
+    ): MuseTasteSnapshotResult {
+        val request = signedJsonRequest(
+            url = MuseEndpoint.route(endpoint, "taste", "snapshot").toString(),
+            body = rawBody,
+            proofToken = credential.accessToken,
+            bearerToken = credential.accessToken,
+            method = "PUT",
+        )
+        return executeJson(request)
+    }
+
+    suspend fun deleteTasteSnapshot(
+        endpoint: String,
+        credential: MusePairedCredential,
+    ): MuseTasteSnapshotResult {
+        val body = "{}".encodeToByteArray()
+        val request = signedJsonRequest(
+            url = MuseEndpoint.route(endpoint, "taste", "snapshot").toString(),
+            body = body,
+            proofToken = credential.accessToken,
+            bearerToken = credential.accessToken,
+            method = "DELETE",
+        )
+        return executeJson(request)
+    }
+
+    suspend fun fetchNavidromeAccount(
+        endpoint: String,
+        credential: MusePairedCredential,
+    ): MuseNavidromeAccountResponse = executeJson(
+        signedJsonRequest(
+            url = MuseEndpoint.route(endpoint, "navidrome", "account").toString(),
+            body = "{}".encodeToByteArray(),
+            proofToken = credential.accessToken,
+            bearerToken = credential.accessToken,
+        ),
+    )
 
     /** One foreground-only stream. Callers reconcile over REST before every reconnect. */
     fun playerEvents(endpoint: String, credential: MusePairedCredential): Flow<MusePlayerResponse> = flow {

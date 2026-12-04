@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Devices
@@ -43,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -302,6 +304,7 @@ private fun MuseScreenContent(
                                 onVolume = viewModel::setVolume,
                                 onRepeatSong = viewModel::toggleRepeatSong,
                                 onRepeatQueue = viewModel::toggleRepeatQueue,
+                                onAutoplay = viewModel::toggleAutoplay,
                                 onStop = { showStopConfirmation = true },
                             )
                         }
@@ -318,6 +321,8 @@ private fun MuseScreenContent(
                         MuseSection.DEVICES -> item {
                             DeviceCard(
                                 state = state,
+                                onSetUpNavidrome = viewModel::setUpNavidrome,
+                                onTasteSharing = viewModel::setTasteSharing,
                                 onDisconnect = { showDisconnectConfirmation = true },
                                 onCreateImportIdentity = { showImportIdentityConfirmation = true },
                                 onSelectImportDocument = onSelectSpotifyDocument,
@@ -366,8 +371,10 @@ private fun PairingSetupCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Muse verbinden", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Trage die HTTPS-Adresse deines Muse-Gateways ein. Stash enthält absichtlich keinen " +
-                    "voreingestellten Produktionsserver.",
+                "Die Muse-Adresse ist vorausgefüllt und kann geändert werden. Tippe auf Koppeln " +
+                    "und bestätige den angezeigten Code in Discord unter /music → Geräte. " +
+                    "Navidrome und die Upload-Verbindung werden anschließend automatisch eingerichtet, " +
+                    "wenn der Server sie bereitstellt.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -388,7 +395,7 @@ private fun PairingSetupCard(
                 ) { Text("Adresse speichern") }
                 Button(
                     onClick = onStartPairing,
-                    enabled = !state.busy && state.endpoint != null,
+                    enabled = !state.busy && state.endpointDraft.isNotBlank(),
                 ) {
                     if (state.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.Link, contentDescription = null)
@@ -506,6 +513,7 @@ private fun DiscordPlayerCard(
     onVolume: (Int) -> Unit,
     onRepeatSong: () -> Unit,
     onRepeatQueue: () -> Unit,
+    onAutoplay: () -> Unit,
     onStop: () -> Unit,
 ) {
     val snapshot = state.snapshot
@@ -636,6 +644,15 @@ private fun DiscordPlayerCard(
                     label = { Text("Queue") },
                     leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null) },
                 )
+                // Only offered while the server reports autoplay as available;
+                // it is a per-voice-session feature behind its own gate.
+                FilterChip(
+                    selected = snapshot.player.autoplay.active,
+                    onClick = onAutoplay,
+                    enabled = canControl && snapshot.player.autoplay.available,
+                    label = { Text("Auto") },
+                    leadingIcon = { Icon(Icons.Default.AllInclusive, contentDescription = null) },
+                )
                 OutlinedButton(onClick = onStop, enabled = canControl) {
                     Icon(Icons.Default.Stop, contentDescription = null)
                     Text("Stop")
@@ -749,6 +766,8 @@ private fun QueueRow(
 @Composable
 private fun DeviceCard(
     state: MuseUiState,
+    onSetUpNavidrome: () -> Unit,
+    onTasteSharing: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     onCreateImportIdentity: () -> Unit,
     onSelectImportDocument: () -> Unit,
@@ -770,6 +789,23 @@ private fun DeviceCard(
             }
             Text("Scopes", style = MaterialTheme.typography.labelLarge)
             Text(device.scopes.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onSetUpNavidrome, enabled = !state.busy) {
+                Text("Navidrome einrichten")
+            }
+            state.navidromeSetup?.let { result ->
+                Text(
+                    result.userMessage(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result is MuseNavidromeSetupResult.Failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                if (result is MuseNavidromeSetupResult.Configured && result.ingestConfigured) {
+                    Text("Upload-Verbindung eingerichtet.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if ("worker:claim" in device.scopes) {
                 Text(
                     "Download-Node ist freigegeben. Opportunistische Jobs laufen weiterhin über WorkManager; " +
@@ -778,6 +814,8 @@ private fun DeviceCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            HorizontalDivider()
+            TasteSharingSection(state, device, onTasteSharing)
             HorizontalDivider()
             Text("Private Playlistmanifeste", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -943,4 +981,44 @@ private fun String.roleLabel(): String = when (this) {
     "admin_download_node" -> "Admin-Download-Node"
     "trust_pool" -> "Vertrauenspool"
     else -> this
+}
+
+@Composable
+private fun TasteSharingSection(
+    state: MuseUiState,
+    device: MuseDeviceUi,
+    onTasteSharing: (Boolean) -> Unit,
+) {
+    val share = state.tasteShare
+    val scopeGranted = MUSE_TASTE_SCOPE in device.scopes
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Geschmack mit Discord teilen", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Muse-Autoplay und „Für dich“ wählen dann Songs so aus, wie Stash es hier tun würde. " +
+                    "Übertragen werden nur zusammengefasste Werte (Lieblingssongs, Tags, Übergänge), " +
+                    "kein Hörverlauf. Ausschalten löscht die Daten bei Muse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = share.enabled,
+            onCheckedChange = onTasteSharing,
+            enabled = scopeGranted,
+        )
+    }
+    when {
+        !scopeGranted -> Text(
+            "Dieses Gerät wurde vor der Geschmacks-Freigabe gekoppelt. Bitte in Discord unter " +
+                "/music → Einstellungen → Geräte neu koppeln.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+        share.lastResult != null -> Text(
+            "Letzte Übertragung: ${share.lastResult}" +
+                (share.lastResultAt?.let { " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
 }

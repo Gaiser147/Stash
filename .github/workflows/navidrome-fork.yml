@@ -144,11 +144,12 @@ jobs:
           :feature:settings:testDebugUnitTest
           --no-daemon
 
-      - name: Test installed v0.9.32 schema upgrade
+      - name: Test installed v0.9.32 schema upgrade and the Muse taste snapshot
         run: >-
           ./gradlew
           :core:data:testDebugUnitTest
           --tests com.stash.core.data.db.MigrationV26V32UpgradeTest
+          --tests 'com.stash.core.data.taste.*'
           --no-daemon
 
       - name: Verify combined ingest evidence
